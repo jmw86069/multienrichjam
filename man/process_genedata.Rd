@@ -8,15 +8,17 @@ process_genedata(
   genedata,
   genedata_params = list(refresh_genes = TRUE, ann_lib = "org.Hs.eg.db", handle_multiple
     = "best_each", empty_rule = "empty", ignore.case = TRUE, fold_cutoff = NULL,
-    pvalue_cutoff = NULL, mgm_cutoff = NULL, apply_mgm_universe = TRUE, gene_colnames =
-    c("SYMBOL", "probes", "gene", "gene_symbol", "geneid", "gene_id", "db_gene_symbol",
-    "ncbi_gene"), fold_colnames = c("fold", "logFC", "lfc", "log2FC", "log2fold"),
-    pvalue_colnames = c("adj.p.val", "adj.*P.*val", "FDR", "q.val|qval", "adjp",
-    "padjust", "p.adjust", "p.value", 
-     "pval"), mgm_colnames = c("mgm", "mean",
-    "AveExpr"), tstat_colnames = c("t", "t.stat"), rank_strategy = c("signed-P",
-    "t-statistic", "P-value", "log2fold"), try_list = c("SYMBOL2EG", "ACCNUM2EG",
-    "ENSEMBL2EG", "ALIAS2EG"), sep = "/"),
+    pvalue_cutoff = NULL, adjp_cutoff = NULL, mgm_cutoff = NULL, apply_mgm_universe =
+    TRUE, gene_colnames = c("SYMBOL", "probes", "gene", "gene_symbol", "geneid",
+    "gene_id", "db_gene_symbol", "ncbi_gene"), fold_colnames = c("fold", "logFC", "lfc",
+    "log2FC", "log2fold"), pvalue_colnames = c("p.value", "pval", "adj.p.val",
+    "adj.*P.*val", "FDR", "q.val|qval", 
+     "adjp", "padjust", "p.adjust"),
+    adjp_colnames = c("adj.p.val", "adj.*P.*val", "FDR", "q.val|qval", "adjp", "padjust",
+    "p.adjust", "p.value", "pval"), mgm_colnames = c("mgm", "mean", "AveExpr"),
+    tstat_colnames = c("^t$", "t.stat", "tstat"), rank_strategy = c("signedP",
+    "tstatistic", "Pvalue", "log2fold", "foldP", "magP"), try_list = c("SYMBOL2EG",
+    "ACCNUM2EG", "ENSEMBL2EG", "ALIAS2EG"), sep = "/"),
   verbose = FALSE,
   ...
 )
@@ -70,15 +72,15 @@ The 'gene_colname' is used as the initial gene, and will be
 used when \code{refresh_genes=TRUE}.
 \item \strong{tstat_colnames}: \code{character} (optional) pattern for
 t-statistic column name when 'genedata' contains a \code{data.frame}.
-It is only used when \code{rank_strategy='t-statistic'}.
+It is only used when \code{rank_strategy='tstatistic'}.
 \item \strong{rank_strategy}: \code{character} string used when \code{genedata}
 contains a \code{data.frame}:
 \itemize{
-\item \strong{'signed-P'} (default) uses the \code{-log10(Pvalue)} multiplied by
+\item \strong{'signedP'} (default) uses the \code{-log10(Pvalue)} multiplied by
 the sign of the fold change. It produces the same rank order as
 using the t-statistic, useful when the \code{'t'} column is not available.
-\item \strong{'t-statistic'} uses the t-statistical column.
-\item \strong{'P-value'} uses the \code{-log10(Pvalue)} to rank entries.
+\item \strong{'tstatistic'} uses the t-statistical column.
+\item \strong{'Pvalue'} uses the \code{-log10(Pvalue)} to rank entries.
 \item \strong{'log2fold'} uses the fold column to rank entries. Although a
 common default, we recommend the signed-P for improved resolution.
 }
@@ -105,19 +107,22 @@ existing gene symbol from 'gene_colnames'
 after applying \code{genejam::freshenGenes()}.
 \strong{Make sure to use correct 'ann_lib'.}
 }
-\item 'sign': the \code{numeric} sign or scalar value:
-\itemize{
-\item entirely '1' for non-signed gene hits,
-cannot be used for ranked enrichment.
-\item '1' or '-1' for signed gene hits,
-cannot be used for ranked enrichment.
-\item \code{numeric} scalar values used for ranked enrichment.
-}
 \item 'hit': \code{logical} indicating whether each entry met
 the statistical cutoffs \code{pvalue_cutoff} and \code{fold_cutoff}
 when defined.
-When all entries are FALSE there were no cutoffs applied,
+\itemize{
+\item When all entries are FALSE there were no cutoffs applied,
 and data should only be used for ranked enrichment.
+\item To use directional hits, multiply: \code{hit * sign}
+}
+\item 'sign': the \code{numeric} sign of the fold change, indicating
+direction, whether or not the 'hit' thresholds have been met.
+\item Any other columns are \code{numeric} scalar values used to rank
+order genes.
+\itemize{
+\item Each column name indicates the rank method used:
+'signedP', 'Pvalue', 'log2fold', 'tstat'.
+}
 \item The names are assigned using gene symbols, either as supplied
 or after resolution when \code{genedata_params$refresh_genes=TRUE}.
 \item Finally, attribute 'compatible_method' indicates which
@@ -133,8 +138,8 @@ Workflow:detect_genedata_format
 \item Define the gene column
 \item Define the sign, use "1" for no sign
 \itemize{
-\item Calculate sign for "signed-P"
-\item Use 't' for "t-statistic"
+\item Calculate sign for "signedP"
+\item Use 't' for "tstatistic"
 }
 \item Refresh gene symbols to 'SYMBOL'
 \item Remove entries with no 'SYMBOL'
@@ -251,6 +256,74 @@ before choosing most significant row?
 }
 }
 }
+}
+\examples{
+{
+n <- 15000;
+set.seed(12);
+x_lfc <- (rnorm(n) * 1);
+x_lfc <- x_lfc^2 * sign(x_lfc);
+x_lfc <- x_lfc[order(-abs(x_lfc) + rnorm(n) / 2)];
+x_pv <- sort(10^-(rnorm(n)*1.5)^2);
+x <- data.frame(
+   Gene=paste("gene", seq_len(n)),
+   `log2fold Group-Control`=x_lfc,
+   `P.Value Group-Control`=x_pv[order(-abs(x_lfc))],
+   `mgm Group-Contol`=((rnorm(1500)+5)^2)/5,
+   check.names=FALSE);
+}
+gd <- process_genedata(
+   x,
+   genedata_params=list(refresh_genes=FALSE)
+)
+head(gd)
+
+gdfc <- process_genedata(
+   x,
+   genedata_params=list(
+      refresh_genes=FALSE,
+      rank_strategy="log2fold"
+   )
+)
+head(gdfc)
+
+jamba::plotSmoothScatter(cbind(
+   "signedP"=jamba::mixedSortDF(gd)$sign,
+   "log2fold"=jamba::mixedSortDF(gdfc)$sign))
+jamba::plotSmoothScatter(cbind(
+   "signedP rank"=rank(jamba::mixedSortDF(gd)$sign),
+   "log2fold rank"=rank(jamba::mixedSortDF(gdfc)$sign)))
+
+gd2 <- process_genedata(
+   x,
+   genedata_params=list(refresh_genes=FALSE)
+)
+head(gd2)
+
+gd3 <- process_genedata(
+   x,
+   genedata_params=list(
+      refresh_genes=FALSE,
+      pvalue_cutoff=0.05,
+      fold_cutoff=1.5,
+      mgm_cutoff=5,
+      rank_strategy=c("log2fold", "signedP", "Pvalue")
+   )
+)
+head(gd3)
+
+xsub <- subset(x, abs(x[[2]]) >= 1 & x[[3]] < 0.05 & x[[4]] >= 5);
+xhit <- sign(xsub[[2]]);
+names(xhit) <- xsub[[1]];
+gd4 <- process_genedata(
+   xhit,
+   genedata_params=list(
+      refresh_genes=FALSE,
+      rank_strategy=c("log2fold", "signedP", "Pvalue")
+   )
+)
+head(gd4)
+
 }
 \seealso{
 Other jam enrich functions:

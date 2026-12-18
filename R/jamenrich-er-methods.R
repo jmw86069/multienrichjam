@@ -20,10 +20,17 @@
 #' Note that gene annotations can be synchronized to ensure the
 #' 'genedata' and 'pathwaydata' both use the same version of annotation.
 #' 
-#' 3. Iterate each 'enrich_method'
+#' 3a. Iterate each 'enrich_method'
 #'    * ORA - over-representation analysis, aka hypergeometric enrichment,
 #'    Fisher's Exact Test.
 #'    * GSEA - gene set enrichment analysis, using fast-GSEA (fgsea)
+#' 
+#' 3b. Iterate each GSEA `rank_strategy`:
+#'    * `'signedP'`: `-log10(P-value)` multiplied by `sign(fold)`.
+#'    * `'Pvalue'`: `-log10(P-value)` without directionality.
+#'    * `'log2fold'`: uses `log2(fold)` without P-value influence.
+#'    * `'foldP'`: uses `fold * -log10(Pvalue)` with some adjustments.
+#'    * `'magP'`: uses `abs(foldP)` to remove influence of sign.
 #' 
 #' 4. Collate results
 #'    * Convert to `enrichResult` or `gseaResult`.
@@ -34,7 +41,13 @@
 #' 
 #' ## Todo
 #' 
-#' * Return genedata after processing so it can be reviewed.
+#' * DEFER. Return genedata after processing so it can be reviewed.
+#'    * This step can be accomplished with `process_genedata()`
+#' 
+#' * Consider handling P-value and adjusted P-value independently:
+#'    * Raw P-value is better for GSEA, since it is not stratified.
+#'    * Adjusted P-value is better for ORA, to apply strict cutoffs.
+#' 
 #' * Consider preparing hit incidence matrices, or lists.
 #'    * ORA would use genedata
 #'    * GSEA would use enrichment genes with input sign.
@@ -140,14 +153,14 @@
 #'    used when `refresh_genes=TRUE`.
 #'    * **tstat_colnames**: `character` (optional) pattern for
 #'    t-statistic column name when 'genedata' contains a `data.frame`.  
-#'    It is only used when `rank_strategy='t-statistic'`.
+#'    It is only used when `rank_strategy='tstatistic'`.
 #'    * **rank_strategy**: `character` string used when `genedata`
 #'    contains a `data.frame`:
-#'       * **'signed-P'** (default) uses the `-log10(Pvalue)` multiplied by
+#'       * **'signedP'** (default) uses the `-log10(Pvalue)` multiplied by
 #'       the sign of the fold change. It produces the same rank order as
 #'       using the t-statistic, useful when the `'t'` column is not available.
-#'       * **'t-statistic'** uses the t-statistical column.
-#'       * **'P-value'** uses the `-log10(Pvalue)` to rank entries.
+#'       * **'tstatistic'** uses the t-statistical column.
+#'       * **'Pvalue'** uses the `-log10(Pvalue)` to rank entries.
 #'       * **'log2fold'** uses the fold column to rank entries. Although a
 #'       common default, we recommend the signed-P for improved resolution.
 #' 
@@ -206,7 +219,8 @@ jam_enricher <- function
    ),
    universe=NULL,
    genedata_params=list(
-      ann_lib="org.Hs.eg.db"
+      ann_lib="org.Hs.eg.db",
+      rank_strategy="signedP"
    ),
    pathwaydata_params=list(
       ann_lib="org.Hs.eg.db"
@@ -311,12 +325,17 @@ jam_enricher <- function
          verbose=verbose > 1,
          ...
       )
+      # detect rank metrics by colnames
+      rank_colnames <- setdiff(
+         colnames(igdf),
+         c("gene", "hit", "sign")
+      )
       if (length(universe) == 0) {
          universe <- unique(igdf[[1]]);
          if (verbose) {
             jamba::printDebug(
-               "jam_enricher(): ",
-               "Defined universe size: ",
+               indent=4,
+               "", "Defined universe size: ",
                jamba::formatInt(length(universe))
             )
          }
@@ -337,8 +356,15 @@ jam_enricher <- function
          if (!any(igdf$hit)) {
             use_em <- jamba::unvigrep("ORA", use_em);
          }
-         if (all(igdf$sign %in% c(-1, 1, 0, NA))) {
-            use_em <- jamba::unvigrep("gsea", use_em);
+         if (length(rank_colnames) == 0) {
+            use_em <- jamba::unvigrep("GSEA", use_em);
+         }
+         if ("GSEA" %in% use_em) {
+            use_em <- c(
+               jamba::unvigrep("GSEA", use_em),
+               paste0("GSEA.", rank_colnames)
+            )
+            names(use_em) <- use_em;
          }
          em_results <- lapply(use_em, function(iem){
             # iterate enrichment as iem
@@ -347,9 +373,9 @@ jam_enricher <- function
                # ORA
                if (verbose) {
                   jamba::printDebug(
-                     "jam_enricher(): ",
                      sep="",
-                     c(
+                     indent=8,
+                     "", c(
                         "ORA: ",
                         "clusterProfiler::enricher()")
                   )
@@ -378,12 +404,13 @@ jam_enricher <- function
                   # re-load cached result
                   if (verbose) {
                      jamba::printDebug(
-                        "                ",
-                        "Restored from cache.",
+                        indent=12,
+                        "", "Restored from cache.",
                         fgText=c("darkorange2", "seagreen3")
                      )
                   }
                   er <- readRDS(cache_file);
+                  # Todo: Test validity of cached data, and rerun if needed
                } else {
                   er <- clusterProfiler::enricher(
                      gene=use_gene,
@@ -395,7 +422,7 @@ jam_enricher <- function
                      TERM2GENE=ipdf
                   )
                   # add pathwaydata name as 'gs_cat'
-                  er@result$gs_cat <- pwname;
+                  er@result$gs_cat <- rep_len(pwname, nrow(er@result));
                   use_gene_hits <- jamba::nameVector(
                      sign(use_igdf$sign),
                      use_igdf$gene
@@ -403,11 +430,12 @@ jam_enricher <- function
                   if (any(jamba::rmNA(igdf$sign) < 0)) {
                      if (verbose) {
                         jamba::printDebug(
-                           "jam_enricher(): ",
                            sep="",
-                           c(
+                           indent=12,
+                           "", c(
                               "ORA: ",
-                              "add_pathway_direction()")
+                              "add_pathway_direction()"),
+                           fgText=c("slateblue2")
                         )
                      }
                      er <- add_pathway_direction(
@@ -421,20 +449,21 @@ jam_enricher <- function
                   # Save to cache
                   if (isTRUE(cache_results) &&
                      length(cache_file) == 1 &&
+                     nrow(er@result) > 0 && # ensure results are non-empty
                      nzchar(cache_file)) {
                      # Store cached results
                      saveRDS(object=er, file=cache_file)
                   }
                }
                er
-            } else if ("GSEA" %in% iem) {
+            } else if (startsWith(iem, "GSEA")) {
                # GSEA
                if (verbose) {
                   jamba::printDebug(
-                     "jam_enricher(): ",
                      sep="",
-                     c(
-                        "GSEA: ",
+                     indent=8,
+                     "", c(
+                        paste0(iem, ": "),
                         "clusterProfiler::GSEA()")
                   )
                }
@@ -443,9 +472,32 @@ jam_enricher <- function
                      "middle(igdf):");
                   jamba::middle(igdf, 20);
                }
-               use_genes_ordered <- jamba::nameVector(
-                  jamba::mixedSortDF(igdf, "-sign")[, c("sign", "gene")]
-               )
+               rank_colname <- gsub("^GSEA.", "", iem);
+               use_genes_ordered <- rev(sort(jamba::nameVector(
+                  igdf[, c(rank_colname, "gene"), drop=FALSE]
+               )));
+               # Handle duplicate scores
+               if (anyDuplicated(use_genes_ordered)) {
+                  mindiff <- min(diff(sort(unique(use_genes_ordered))));
+                  if (
+                     is.infinite(mindiff) ||
+                        is.na(mindiff) ||
+                        length(mindiff) == 0 ||
+                        mindiff > 1) {
+                     mindiff <- 1e-8;
+                  }
+                  num_dupes <- sum(duplicated(use_genes_ordered));
+                  seq_width <- mindiff / num_dupes / 10;
+                  seq_dupes <- seq(from=0, length=num_dupes, by=seq_width);
+                  use_genes_ordered[duplicated(use_genes_ordered)] <- (
+                     use_genes_ordered[duplicated(use_genes_ordered)] + seq_dupes
+                  );
+                  # confirm entries are still in correct order
+                  use_genes_ordered <- rev(sort(use_genes_ordered));
+               }
+               # Obtain 'sign' per gene
+               gene_match <- match(names(use_genes_ordered), igdf$gene);
+               use_genes_sign <- jamba::nameVector(igdf[gene_match, c("sign", "gene")]);
                if (verbose > 1) {
                   jamba::printDebug("jam_enricher(): ",
                      "middle(use_genes_ordered):");
@@ -474,8 +526,8 @@ jam_enricher <- function
                   # re-load cached result
                   if (verbose) {
                      jamba::printDebug(
-                        "                ",
-                        "Restored from cache.",
+                        indent=12,
+                        "", "Restored from cache.",
                         fgText=c("darkorange2", "seagreen3")
                      )
                   }
@@ -492,15 +544,45 @@ jam_enricher <- function
                      ...
                   )
                   # add pathwaydata name as 'gs_cat'
-                  gsear@result$gs_cat <- pwname;
+                  gsear@result$gs_cat <- rep_len(pwname, nrow(gsear@result));
                   attr(gsear, "genes_ordered") <- use_genes_ordered;
                   # Save to cache
                   if (isTRUE(cache_results) &&
                      length(cache_file) == 1 &&
+                     nrow(gsear@result) > 0 && # ensure results are non-empty
                      nzchar(cache_file)) {
                      # Store cached results
                      saveRDS(object=gsear, file=cache_file)
                   }
+               }
+               # Bonus points: Apply 'direction' to Pvalue, magP
+               if (
+                  any(grepl("(Pvalue|magP)$", iem)) &&
+                  (
+                     !"direction" %in% colnames(gsear@result) ||
+                     !"genes_signed" %in% names(attributes(gsear))
+                  )
+               ) {
+                  if (1 == 1 || verbose) {
+                     jamba::printDebug(
+                        sep="",
+                        indent=12,
+                        "", c(
+                           "GSEA: ",
+                           "add_pathway_direction()"),
+                        fgText=c("slateblue2")
+                     )
+                  }
+                  gsear <- add_pathway_direction(
+                     x=gsear,
+                     gene_hits=use_genes_sign,
+                     verbose=(verbose > 1),
+                     dir_colname="direction",
+                     ...
+                  )
+                  # if (!"genes_signed" %in% names(attributes(gsear))) {
+                  #    attr(gsear, "genes_signed") <- use_genes_sign;
+                  # }
                }
                gsear
             } else {
@@ -918,8 +1000,8 @@ process_pathwaydata <- function(
 #' Workflow:detect_genedata_format
 #' * Define the gene column
 #' * Define the sign, use "1" for no sign
-#'    * Calculate sign for "signed-P"
-#'    * Use 't' for "t-statistic"
+#'    * Calculate sign for "signedP"
+#'    * Use 't' for "tstatistic"
 #' 
 #' * Refresh gene symbols to 'SYMBOL'
 #' * Remove entries with no 'SYMBOL'
@@ -1032,18 +1114,20 @@ process_pathwaydata <- function(
 #'       after applying `genejam::freshenGenes()`.
 #'       **Make sure to use correct 'ann_lib'.**
 #' 
-#'    * 'sign': the `numeric` sign or scalar value:
-#'       * entirely '1' for non-signed gene hits,
-#'       cannot be used for ranked enrichment.
-#'       * '1' or '-1' for signed gene hits,
-#'       cannot be used for ranked enrichment.
-#'       * `numeric` scalar values used for ranked enrichment.
-#' 
 #'    * 'hit': `logical` indicating whether each entry met
 #'    the statistical cutoffs `pvalue_cutoff` and `fold_cutoff`
 #'    when defined.
-#'    When all entries are FALSE there were no cutoffs applied,
-#'    and data should only be used for ranked enrichment.
+#'       * When all entries are FALSE there were no cutoffs applied,
+#'       and data should only be used for ranked enrichment.
+#'       * To use directional hits, multiply: `hit * sign`
+#' 
+#'    * 'sign': the `numeric` sign of the fold change, indicating
+#'    direction, whether or not the 'hit' thresholds have been met.
+#' 
+#'    * Any other columns are `numeric` scalar values used to rank
+#'    order genes.
+#'       * Each column name indicates the rank method used:  
+#'       'signedP', 'Pvalue', 'log2fold', 'tstat'.
 #' 
 #'    * The names are assigned using gene symbols, either as supplied
 #'    or after resolution when `genedata_params$refresh_genes=TRUE`.
@@ -1053,6 +1137,73 @@ process_pathwaydata <- function(
 #' @family jam enrich functions
 #' 
 #' @inheritParams jam_enricher
+#' 
+#' @examples
+#' {
+#' n <- 15000;
+#' set.seed(12);
+#' x_lfc <- (rnorm(n) * 1);
+#' x_lfc <- x_lfc^2 * sign(x_lfc);
+#' x_lfc <- x_lfc[order(-abs(x_lfc) + rnorm(n) / 2)];
+#' x_pv <- sort(10^-(rnorm(n)*1.5)^2);
+#' x <- data.frame(
+#'    Gene=paste("gene", seq_len(n)),
+#'    `log2fold Group-Control`=x_lfc,
+#'    `P.Value Group-Control`=x_pv[order(-abs(x_lfc))],
+#'    `mgm Group-Contol`=((rnorm(1500)+5)^2)/5,
+#'    check.names=FALSE);
+#' }
+#' gd <- process_genedata(
+#'    x,
+#'    genedata_params=list(refresh_genes=FALSE)
+#' )
+#' head(gd)
+#' 
+#' gdfc <- process_genedata(
+#'    x,
+#'    genedata_params=list(
+#'       refresh_genes=FALSE,
+#'       rank_strategy="log2fold"
+#'    )
+#' )
+#' head(gdfc)
+#' 
+#' jamba::plotSmoothScatter(cbind(
+#'    "signedP"=jamba::mixedSortDF(gd)$sign,
+#'    "log2fold"=jamba::mixedSortDF(gdfc)$sign))
+#' jamba::plotSmoothScatter(cbind(
+#'    "signedP rank"=rank(jamba::mixedSortDF(gd)$sign),
+#'    "log2fold rank"=rank(jamba::mixedSortDF(gdfc)$sign)))
+#' 
+#' gd2 <- process_genedata(
+#'    x,
+#'    genedata_params=list(refresh_genes=FALSE)
+#' )
+#' head(gd2)
+#' 
+#' gd3 <- process_genedata(
+#'    x,
+#'    genedata_params=list(
+#'       refresh_genes=FALSE,
+#'       pvalue_cutoff=0.05,
+#'       fold_cutoff=1.5,
+#'       mgm_cutoff=5,
+#'       rank_strategy=c("log2fold", "signedP", "Pvalue")
+#'    )
+#' )
+#' head(gd3)
+#' 
+#' xsub <- subset(x, abs(x[[2]]) >= 1 & x[[3]] < 0.05 & x[[4]] >= 5);
+#' xhit <- sign(xsub[[2]]);
+#' names(xhit) <- xsub[[1]];
+#' gd4 <- process_genedata(
+#'    xhit,
+#'    genedata_params=list(
+#'       refresh_genes=FALSE,
+#'       rank_strategy=c("log2fold", "signedP", "Pvalue")
+#'    )
+#' )
+#' head(gd4)
 #' 
 #' @export
 process_genedata <- function(
@@ -1065,6 +1216,7 @@ process_genedata <- function(
       ignore.case=TRUE,
       fold_cutoff=NULL,
       pvalue_cutoff=NULL,
+      adjp_cutoff=NULL,
       mgm_cutoff=NULL,
       apply_mgm_universe=TRUE,
       gene_colnames=c(
@@ -1082,19 +1234,28 @@ process_genedata <- function(
          "log2FC", "log2fold"
       ),
       pvalue_colnames=c(
+         "p.value", "pval",
+         "adj.p.val", "adj.*P.*val", "FDR",
+         "q.val|qval",
+         "adjp", "padjust", "p.adjust"
+      ),
+      adjp_colnames=c(
          "adj.p.val", "adj.*P.*val", "FDR",
          "q.val|qval",
          "adjp", "padjust", "p.adjust",
-         "p.value", "pval"),
+         "p.value", "pval"
+      ),
       mgm_colnames=c(
          "mgm", "mean", "AveExpr"
       ),
-      tstat_colnames=c("t", "t.stat"),
+      tstat_colnames=c("^t$", "t.stat", "tstat"),
       rank_strategy=c(
-         "signed-P",
-         "t-statistic",
-         "P-value",
-         "log2fold"
+         "signedP",
+         "tstatistic",
+         "Pvalue",
+         "log2fold",
+         "foldP",
+         "magP"
       ),
       try_list=c("SYMBOL2EG", "ACCNUM2EG", "ENSEMBL2EG", "ALIAS2EG"),
       sep="/"
@@ -1143,7 +1304,8 @@ process_genedata <- function(
          )
       }
       use_genes <- unique(as.character(genedata));
-      use_signs <- rep_len(1, length(use_genes));
+      use_signs <- cbind(sign=rep_len(1, length(use_genes)));
+      rownames(use_signs) <- use_genes;
       use_gene_hits <- rep_len(TRUE, length(use_genes))
    } else if (inherits(genedata, "numeric")) {
       if (length(names(genedata)) == 0) {
@@ -1164,14 +1326,17 @@ process_genedata <- function(
          #
          # Todo: confirm this step
          # replace NA with 0
-         use_signs <- jamba::rmNA(
-            genedata,
-            naValue=0
-         )
+         # use_signs <- cbind(sign=jamba::rmNA(
+         #    genedata,
+         #    naValue=0
+         # ))
          # remove genes with 0
-         non_zero <- (!use_signs %in% 0);
-         use_signs <- genedata[non_zero];
+         non_zero <- (!use_signs %in% c(NA, 0));
+         use_signs <- cbind(
+            sign=genedata[non_zero]
+         );
          use_genes <- use_genes[non_zero];
+         rownames(use_signs) <- use_genes;
       } else {
          if (verbose) {
             jamba::printDebug(
@@ -1182,8 +1347,12 @@ process_genedata <- function(
          # directional scalar
          # remove entries with NA, as "not tested"
          not_na <- (!genedata %in% NA)
-         use_signs <- genedata[not_na];
+         use_signs <- cbind(
+            score=genedata[not_na],
+            sign=sign(genedata[not_na])
+         );
          use_genes <- use_genes[not_na];
+         rownames(use_signs) <- use_genes;
       }
       use_gene_hits <- rep_len(FALSE, length(use_genes))
    } else if (inherits(genedata, c("data.frame", "tbl")) &&
@@ -1195,25 +1364,34 @@ process_genedata <- function(
             "Detected gene/rank/hit table, using as-is."
          )
       }
-      use_genes <- unique(as.character(genedata$gene));
-      use_signs <- rep_len(1, length(use_genes));
-      names(use_signs) <- use_genes;
-      use_gene_hits <- rep_len(FALSE, length(use_genes))
+      rank_colnames <- setdiff(
+         colnames(genedata),
+         c("gene", "hit")
+      )
+      if (length(rank_colnames) > 0) {
+         use_signs <- genedata[, rank_colnames, drop=FALSE];
+      } else {
+         use_signs <- cbind(sign=rep_len(1, length(use_genes)));
+      }
+      use_genes <- as.character(genedata$gene);
+      rownames(use_signs) <- use_genes;
+      use_gene_hits <- genedata$hit;
+      # use_gene_hits <- rep_len(FALSE, length(use_genes))
       names(use_gene_hits) <- use_genes;
-      if (!all(is.na(genedata$sign))) {
-         # take first instance of each gene
-         gd_signs <- subset(subset(genedata, !is.na(sign)), !duplicated(gene));
-         use_signs <- jamba::nameVector(
-            gd_signs[, c("sign", "gene"), drop=FALSE]
-         )
-      }
-      if (any(!is.na(genedata$hit) & genedata$hit)) {
-         # take first instance of each gene
-         gd_hits <- subset(subset(genedata, !is.na(hit) & hit), !duplicated(gene));
-         use_gene_hits <- jamba::nameVector(
-            gd_hits[, c("hit", "gene"), drop=FALSE]
-         )
-      }
+      # if (!all(is.na(genedata$sign))) {
+      #    # take first instance of each gene
+      #    gd_signs <- subset(subset(genedata, !is.na(sign)), !duplicated(gene));
+      #    use_signs <- jamba::nameVector(
+      #       gd_signs[, c("sign", "gene"), drop=FALSE]
+      #    )
+      # }
+      # if (any(!is.na(genedata$hit) & genedata$hit)) {
+      #    # take first instance of each gene
+      #    gd_hits <- subset(subset(genedata, !is.na(hit) & hit), !duplicated(gene));
+      #    use_gene_hits <- jamba::nameVector(
+      #       gd_hits[, c("hit", "gene"), drop=FALSE]
+      #    )
+      # }
    } else if (inherits(genedata, c("data.frame", "tbl"))) {
       # data.frame
       if (verbose) {
@@ -1223,34 +1401,50 @@ process_genedata <- function(
          )
       }
       rank_strategy <- match.arg(
-         params$rank_strategy,
+         gsub("[-. ]", "", params$rank_strategy),
          choices=eval(
             formals(process_genedata)$genedata_params$rank_strategy
-         )
+         ),
+         several.ok=TRUE
       )
+      if (length(rank_strategy) > 0) {
+         names(rank_strategy) <- gsub(
+            "((tstat|Pval|signedP|log2fold|foldP|magP)(|ue|istic)(cut|)).*",
+            "\\2\\4",
+            rank_strategy
+         );
+      }
       apply_mgm_universe <- params$apply_mgm_universe;
       
       fold_colname <- find_colname(params$fold_colnames, genedata)
       pvalue_colname <- find_colname(params$pvalue_colnames, genedata)
+      adjp_colname <- find_colname(params$adjp_colnames, genedata)
       mgm_colname <- find_colname(params$mgm_colnames, genedata, max=5);
       gene_colname <- find_colname(params$gene_colnames, genedata)
       tstat_colname <- find_colname(params$tstat_colnames, genedata)
       # validate colnames
-      if ("t-statistic" %in% rank_strategy && length(tstat_colname) != 1) {
-         cli::cli_abort(c(
-            "{.var rank_strategy} was {.val {rank_strategy}} but ",
-            "{.var tstat_colname} was not found."
+      if (any(startsWith(rank_strategy, "tstatistic")) &&
+         length(tstat_colname) != 1) {
+         rank_strategy <- jamba::unvigrep("tstatistic", rank_strategy)
+         cli::cli_warn(c(
+            "{.var rank_strategy} included {.val tstatistic} but ",
+            "{.var tstat_colname} was not found.",
+            "Removed {.val tstatistic}."
          ))
       }
       if (!all(
          length(fold_colname) == 1 &&
          length(pvalue_colname) == 1 &&
+         length(adjp_colname) == 1 &&
          length(gene_colname) == 1
       )) {
-         cli::cli_abort(c(
+         rank_strategy <- jamba::unvigrep("Pvalue|signedP|log2fold|foldP|magP", rank_strategy)
+         use_gene_hits <- rep_len(TRUE, nrow(genedata))
+         cli::cli_warn(c(
             "Not all columns were defined: ",
             "{.var fold_colname} = {.val {fold_colname}},",
             "{.var pvalue_colname} = {.val {pvalue_colname}},",
+            "{.var adjp_colname} = {.val {adjp_colname}},",
             "{.var gene_colname} = {.val {gene_colname}}"
          ))
       }
@@ -1259,6 +1453,7 @@ process_genedata <- function(
             "process_genedata():\n     ",
             sep="",
             c("\n     pvalue_colname:", pvalue_colname),
+            c("\n     adjp_colname:", adjp_colname),
             c("\n     fold_colname:", fold_colname),
             c("\n     gene_colname:", gene_colname)
          )
@@ -1266,8 +1461,27 @@ process_genedata <- function(
 
       # Define hits
       pvalue_cutoff <- params$pvalue_cutoff;
+      adjp_cutoff <- params$adjp_cutoff;
       fold_cutoff <- params$fold_cutoff;
       mgm_cutoff <- params$mgm_cutoff;
+      # Apply adjusted P-value cutoff
+      if (length(adjp_cutoff) == 1 && is.numeric(adjp_cutoff)) {
+         if (verbose) {
+            jamba::printDebug(
+               "process_genedata(): ",
+               "apply pvalue_cutoff:",
+               adjp_cutoff
+            )
+         }
+         if (length(use_gene_hits) == 0) {
+            use_gene_hits <- rep_len(TRUE, nrow(genedata))
+         }
+         use_gene_hits <- (
+            use_gene_hits &
+            !is.na(genedata[[adjp_colname]]) &
+            genedata[[adjp_colname]] <= adjp_cutoff
+         );
+      }
       # Apply P-value cutoff
       if (length(pvalue_cutoff) == 1 && is.numeric(pvalue_cutoff)) {
          if (verbose) {
@@ -1338,62 +1552,119 @@ process_genedata <- function(
          if (verbose) {
             jamba::printDebug(
                "process_genedata(): ",
-               "defined gene stat hits"
+               "Defined gene stat hits."
             )
          }
       }
 
       # process rank
       use_genes <- genedata[[gene_colname]];
-      if ("t-statistic" %in% rank_strategy) {
-         if (verbose) {
-            jamba::printDebug(
-               "process_genedata(): ",
-               "sign by t-statistic: ",
-               tstat_colname
-            )
+      use_ranks <- c(
+         sign="sign",
+         jamba::nameVector(rank_strategy)
+      )
+      # Refactor: use_signs as a list or matrix
+      use_signs_l <- lapply(use_ranks, function(use_rank){
+         if ("sign" %in% use_rank) {
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign on: ",
+                  fold_colname
+               )
+            }
+            use_signs <- sign(genedata[[fold_colname]]);
+         } else if (startsWith(use_rank, "tstatistic")) {
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by tstatistic: ",
+                  tstat_colname
+               )
+            }
+            use_signs <- genedata[[tstat_colname]];
+         } else if (startsWith(use_rank, "signedP")) {
+            # Todo: check and convert to log2fold if needed
+            use_signs <- (
+               -log10(genedata[[pvalue_colname]]) *
+                  sign(genedata[[fold_colname]])
+            );
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by signedP: ",
+                  c(pvalue_colname, fold_colname)
+               )
+            }
+         } else if (startsWith(use_rank, "magP")) {
+            ## magP: "magnitude-P" with absolute fold change and P-value
+            # Todo: check and convert to log2fold if needed
+            # Todo: Consider custom exponents.
+            # Defaults (exp_fold=1/2, exp_Pval=3/2) favor P over lfc.
+            exp_fold <- 1/2;
+            exp_Pval <- 3/2;
+            use_signs <- (
+               (-log10(genedata[[pvalue_colname]]))^exp_Pval *
+               # sign(genedata[[fold_colname]]) *
+               abs(genedata[[fold_colname]]) ^ exp_fold
+            );
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by magP: ",
+                  c(pvalue_colname, fold_colname)
+               )
+            }
+         } else if (startsWith(use_rank, "foldP")) {
+            # Todo: check and convert to log2fold if needed
+            # Todo: Consider custom exponents.
+            # Defaults (exp_fold=1/2, exp_Pval=3/2) favor P over lfc.
+            exp_fold <- 1/2;
+            exp_Pval <- 3/2;
+            use_signs <- (
+               (-log10(genedata[[pvalue_colname]]))^exp_Pval *
+               sign(genedata[[fold_colname]]) *
+               abs(genedata[[fold_colname]]) ^ exp_fold
+            );
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by foldP: ",
+                  c(pvalue_colname, fold_colname)
+               )
+            }
+         } else if (startsWith(use_rank, "Pvalue")) {
+            use_signs <- -log10(genedata[[pvalue_colname]]);
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by Pvalue: ",
+                  c(pvalue_colname)
+               )
+            }
+         } else if (startsWith(use_rank, "log2fold")) {
+            # Todo: check and convert to log2fold if needed
+            use_signs <- (genedata[[fold_colname]]);
+            if (verbose) {
+               jamba::printDebug(
+                  "process_genedata(): ",
+                  "sign by log2fold: ",
+                  c(fold_colname)
+               )
+            }
+         } else {
+            cli::cli_abort(c(
+               "{.var rank_strategy} = {.val {use_rank}} is not supported."
+            ))
          }
-         use_signs <- genedata[[tstat_colname]];
-      } else if ("signed-P" %in% rank_strategy) {
-         # Todo: check and convert to log2fold if needed
-         use_signs <- (
-            -log10(genedata[[pvalue_colname]]) *
-               sign(genedata[[fold_colname]])
-         );
-         if (verbose) {
-            jamba::printDebug(
-               "process_genedata(): ",
-               "sign by signed-P: ",
-               c(pvalue_colname, fold_colname)
-            )
-         }
-      } else if ("P-value" %in% rank_strategy) {
-         use_signs <- -log10(genedata[[pvalue_colname]]);
-         if (verbose) {
-            jamba::printDebug(
-               "process_genedata(): ",
-               "sign by P-value: ",
-               c(pvalue_colname)
-            )
-         }
-      } else if ("log2fold" %in% rank_strategy) {
-         # Todo: check and convert to log2fold if needed
-         use_signs <- (genedata[[fold_colname]]);
-         if (verbose) {
-            jamba::printDebug(
-               "process_genedata(): ",
-               "sign by log2fold: ",
-               c(fold_colname)
-            )
-         }
-      } else {
-         cli::cli_abort(c(
-            "{.var rank_strategy} = {.val {rank_strategy}} is not supported."
-         ))
+         use_signs
+      })
+      if (length(use_signs_l) > 0) {
+         use_signs <- do.call(cbind, use_signs_l);
       }
       # Re-order by sign, descending
-      new_order <- order(-use_signs);
-      use_signs <- use_signs[new_order];
+      new_order <- order(-use_signs[, 1]);
+      use_signs <- use_signs[new_order, , drop=FALSE];
       use_genes <- use_genes[new_order];
       use_gene_hits <- use_gene_hits[new_order];
       met_mgm_cutoff <- met_mgm_cutoff[new_order];
@@ -1415,7 +1686,7 @@ process_genedata <- function(
                " rows."
             )
          }
-         use_signs <- use_signs[met_mgm_cutoff];
+         use_signs <- use_signs[met_mgm_cutoff, , drop=FALSE];
          use_genes <- use_genes[met_mgm_cutoff];
          use_gene_hits <- use_gene_hits[met_mgm_cutoff];
          met_mgm_cutoff <- met_mgm_cutoff[met_mgm_cutoff];
@@ -1457,30 +1728,31 @@ process_genedata <- function(
          try_list=params$try_list,
          sep=params$sep
       )
-      # Add the sign
-      gddf1$use_signs <- use_signs;
-      gddf1$abs_use_signs <- abs(use_signs);
-      gddf1$use_gene_hits <- use_gene_hits;
    } else {
       # Use gene as-is
       gddf1 <- data.frame(
          check.names=FALSE,
-         SYMBOL=use_genes,
-         use_signs=use_signs,
-         abs_use_signs=abs(use_signs),
-         use_gene_hits=use_gene_hits
+         SYMBOL=use_genes
       )
-
    }
+   # Add the sign
+   if (length(use_signs) > 0) {
+      gddf1[, colnames(use_signs)] <- use_signs;
+      abs_colnames <- paste0("abs_", colnames(use_signs))
+      gddf1[, abs_colnames] <- abs(use_signs);
+   }
+   # Add the hits
+   gddf1$use_gene_hits <- use_gene_hits;
 
    # remove entries with no SYMBOL
    gddf1 <- subset(gddf1, !SYMBOL %in% c("", NA))
 
    # remove entries with sign NA
+   # Todo: Check this step in more scenarios.
    if (anyNA(gddf1$use_signs)) {
       jamba::printDebug(
          "process_genedata(): ",
-         "remove entries with NA sign"
+         "Remove entries with NA sign."
       )
       gddf1 <- subset(gddf1, !is.na(use_signs))
    }
@@ -1490,7 +1762,7 @@ process_genedata <- function(
       if (verbose) {
          jamba::printDebug(
             "process_genedata(): ",
-            "deconcatenate values with multiple gene"
+            "Deconcatenate values with multiple genes."
          )
       }
       gddf1 <- deconcat_df2(
@@ -1499,54 +1771,81 @@ process_genedata <- function(
          split=params$sep
       )
    }
+   sign_colnames <- NULL;
+   abs_sign_colnames <- NULL;
+   if (length(use_signs) > 0) {
+      sign_colnames <- paste0("-", colnames(use_signs));
+      abs_sign_colnames <- paste0("-abs_", colnames(use_signs));
+   }
 
    # resolve duplicate SYMBOL
    if (anyDuplicated(gddf1$SYMBOL)) {
       if (verbose) {
          jamba::printDebug(
             "process_genedata(): ",
-            "resolve genes with multiple values",
+            "Resolve genes with multiple values.",
             head(which(duplicated(gddf1$SYMBOL)))
          )
          dv <- unique(gddf1$SYMBOL[duplicated(gddf1$SYMBOL)]);
-         print(head(subset(gddf1, SYMBOL %in% dv)));
+         gddf1dupes <- jamba::mixedSortDF(
+            subset(gddf1, SYMBOL %in% dv)
+         );
+         print(head(gddf1dupes));
       }
       # verify sort order:
-      # - first priority: stat hits
+      # - first priority:
+      #    - any stat hits
       #   (requires pvalue_cutoff and fold_cutoff)
-      # - then highest magnitude sign
-      # - then first sign in descending order
+      # - then highest magnitude score
+      # - then first score in descending order
       #
       # There is potential to remove highest magnitude sign when
       # it is not a stat hit, and when a lower sign does meet
       # statistical significance.
       # What should be done? Note when it happens?
-      gddf1 <- jamba::mixedSort(
+      # gddf1$abs_use_gene_hits <- abs(gddf1$use_gene_hits);
+      gddf1 <- jamba::mixedSortDF(
          gddf1,
          byCols=c(
             "-use_gene_hits",
-            "-abs_use_signs",
-            "-use_signs"
+            abs_sign_colnames,
+            sign_colnames
          )
       )
       # Retain only the first of each SYMBOL
       gddf1 <- subset(gddf1, !duplicated(SYMBOL));
    }
 
-   # Prepare named numeric vector
-   use_signs <- gddf1$use_signs;
-   use_gene_hits <- gddf1$use_gene_hits;
-   use_genes <- gddf1$SYMBOL;
-   # use_genedata <- jamba::nameVector(
-   #    use_signs,
-   #    use_genes
-   # )
-   use_genedata_df <- data.frame(
-      check.names=FALSE,
-      gene=use_genes,
-      sign=use_signs,
-      hit=use_gene_hits
+   ## Sort again?
+   gddf1$use_gene_hits_sign <- gddf1$use_gene_hits * gddf1$sign;
+   gddf1 <- jamba::mixedSortDF(
+      gddf1,
+      byCols=c(
+         sign_colnames,
+         "-use_gene_hits_sign"
+      )
    )
+
+   # prepare data.frame
+   if (length(sign_colnames) > 0) {
+      use_sign_colnames <- gsub("^-", "", sign_colnames)
+      use_genedata_df <- data.frame(
+         gene=gddf1$SYMBOL,
+         hit=gddf1$use_gene_hits,
+         gddf1[, use_sign_colnames, drop=FALSE]
+      )
+   } else {
+      use_genedata_df <- data.frame(
+         gene=gddf1$SYMBOL,
+         hit=gddf1$use_gene_hits
+      )
+   }
+   # use_genedata_df <- data.frame(
+   #    check.names=FALSE,
+   #    gene=use_genes,
+   #    sign=use_signs,
+   #    hit=use_gene_hits
+   # )
 
    # attribute 'compatible_method'
    # genetypelist <- detect_genedata_format(genedata=use_genedata)

@@ -1,13 +1,68 @@
 # TODO
 
+## 04dec2026
+
+* Fix `CnetCluster()` node ordering, it looks random.
+* Consider: `prune_clusters()`
+   * New function to prune `Clusters()` using `EnrichmentMap()`
+   connected nodes.
+
+* `Cnet*()` methods
+   * Consider method to re-color node labels: `'label_color_l'`
+
+* `mem2emap()`
+   * When using `Clusters()`, improve layout to aggregate
+   nodes by cluster and by edges. Consider temporary edges
+   of nodes to their cluster?
+
+* `jam_graph()`
+   * Detect disconnected nodes in 'mark.groups', and draw
+   independent polygons around each connected component.
+
+* `spread_igraph_node_labels()`
+   * Consider scaling distance relative to number of nodes, or
+   node size, or layout magnitude? For Cnet with many nodes,
+   labels appear too far away.
+   Future idea: Consider adjusting labels using the layout itself,
+   minimize overlaps, etc.
+
+* `multiEnrichMap()` with `jam_enricher()`
+   * For 'GSEA.Pvalue' try to apply direction calculated by sign.
+
+* `EnrichmentHeatmap()` support to customize more options.
+   * Consider `mem_enrichment_heatmap()` accepting `Mpf` input.
+   * Consider `prepare_folio()` accepting `Mpf` input. Goal
+   Goal: keep `ClusterLabels()`, `ClusterData()` with clusters.
+   * Allow new gene clusters, while keeping pathway clusters.
+
+* `Mpf` Exporter:
+   * `EnrichmentHeatmap()` data:
+      * Left: 'dir' by gene; 'hit' by gene
+      * Top: 'enrichIM' by enrichment
+      * Center: `memIM` in row/column order
+      * Rows split by `GeneClusters()`
+      * Columns split by `Clusters()`
+   
+   * Color Legends: Stored somehow
+   * Option to export `SummarizedExperiment`? (Add dependency?)
+
+* `jam_enricher()`
+   * GSEA.Pvalue: consider method to apply direction afterwards,
+   same as ORA with up/down function.
+
 ## 20nov2026
 
 * `jam_enricher()`
-   * Consider caching each result using `memoise`.
-   Each enrichment must have a wrapper, then wrapped in memoise function.
-   * Check abnormally high memory usage by `clusterProfiler::GSEA()`.
-   * Consider calling `fgsea()` directly.
-   * Consider new GSEA ranking: `logFC * sqrt(F)` seen in edgeR refs
+   * DONE. Consider caching each result using `memoise`.
+   * DONE. Consider allowing multiple GSEA rankings per `genedata`.
+   * DEFER. Check abnormally high memory usage by `clusterProfiler::GSEA()`.
+   Likely caused by `eps` threshold 1e-50 (or 0) instead of 1e-20.
+   * DEFER. Consider calling `fgsea()` directly.
+   * EVAL. Consider new GSEA rankings:
+      * `logFC * sqrt(F)` seen in edgeR refs.
+      * Method to cap -log10P then apply logFC. In experiments with
+      very low P-values, the P-value ranking loses meaning.
+      DEFER for testing signedP and log2fold for certain experiments.
    * Consider `GSVA::gsva()`
 
 * `GenePathHeatmap()`

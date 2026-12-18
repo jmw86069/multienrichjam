@@ -1,3 +1,44 @@
+# multienrichjam 0.0.127.900
+
+## Changes
+
+* `jam_enricher()`
+   * Multiple `rank_strategy` values can now be used, each
+   is stored with independent enrichment results suitable
+   for multienrichment analysis. Results have name format
+   `'GSEA.rank_strategy'`, the default is `'GSEA.signedP'`.
+   * For `'GSEA.Pvalue'` and `'GSEA.magP'` which do not have
+   directionality during GSEA enrichment, it will call
+   `apply_pathay_direction()` as if it were calling ORA,
+   to summarize the direction of genes involved in enrichment,
+   using the original direction of fold change for each gene.
+
+* `handle_rowcol_splits()` used by `GenePathHeatmap()`
+   * Now tolerates when the hclust has negative height, mostly
+   caused by floating point errors. It fixes a common error
+   when using `distance='binary'` by applying a correction of
+   stepwise non-negative heights as it traverses up the tree.
+   * New optional arguments `row_linkage`, `column_linkage`,
+   default `"ward"` as in `amap::hcluster()`, to allow
+   customization of the cluster linkage. It will be added to
+   the method legend in future since it affects the dendrogram
+   and thus the clusters defined.
+
+* `add_pathway_direction()`
+   * Now enforces `sign()`, and supports `gseaResult` input.
+
+* `multiEnrichMap()`
+   * When provided `gseaResult` input, it retains any attribute
+   'genes_signed' as provided by `jam_enricher()`, so it re-uses
+   the gene-level directional values assigned as relevant to
+   the GSEA rank strategy used. Specifically, 'Pvalue' ranking
+   has no directional component during enrichment, but does
+   apply direction afterwards using the same equation as with
+   ORA, using the signs of each gene involved, with no magnitude
+   applied by either the P-value nor fold change. The purpose
+   is to assess the directionality of genes involved, after
+   testing enrichment of genes ranked only by significance.
+
 # multienrichjam 0.0.126.900
 
 ## Changes

@@ -9,7 +9,7 @@ jam_enricher(
   pathwaydata,
   enrich_method = c("ORA", "GSEA"),
   universe = NULL,
-  genedata_params = list(ann_lib = "org.Hs.eg.db"),
+  genedata_params = list(ann_lib = "org.Hs.eg.db", rank_strategy = "signedP"),
   pathwaydata_params = list(ann_lib = "org.Hs.eg.db"),
   enrichment_params = list(eps = 1e-20),
   cache_results = TRUE,
@@ -98,15 +98,15 @@ The 'gene_colname' is used as the initial gene, and will be
 used when \code{refresh_genes=TRUE}.
 \item \strong{tstat_colnames}: \code{character} (optional) pattern for
 t-statistic column name when 'genedata' contains a \code{data.frame}.
-It is only used when \code{rank_strategy='t-statistic'}.
+It is only used when \code{rank_strategy='tstatistic'}.
 \item \strong{rank_strategy}: \code{character} string used when \code{genedata}
 contains a \code{data.frame}:
 \itemize{
-\item \strong{'signed-P'} (default) uses the \code{-log10(Pvalue)} multiplied by
+\item \strong{'signedP'} (default) uses the \code{-log10(Pvalue)} multiplied by
 the sign of the fold change. It produces the same rank order as
 using the t-statistic, useful when the \code{'t'} column is not available.
-\item \strong{'t-statistic'} uses the t-statistical column.
-\item \strong{'P-value'} uses the \code{-log10(Pvalue)} to rank entries.
+\item \strong{'tstatistic'} uses the t-statistical column.
+\item \strong{'Pvalue'} uses the \code{-log10(Pvalue)} to rank entries.
 \item \strong{'log2fold'} uses the fold column to rank entries. Although a
 common default, we recommend the signed-P for improved resolution.
 }
@@ -192,13 +192,23 @@ analysis.
 
 Note that gene annotations can be synchronized to ensure the
 'genedata' and 'pathwaydata' both use the same version of annotation.
-\enumerate{
-\item Iterate each 'enrich_method'
+
+3a. Iterate each 'enrich_method'
 \itemize{
 \item ORA - over-representation analysis, aka hypergeometric enrichment,
 Fisher's Exact Test.
 \item GSEA - gene set enrichment analysis, using fast-GSEA (fgsea)
 }
+
+3b. Iterate each GSEA \code{rank_strategy}:
+\itemize{
+\item \code{'signedP'}: \code{-log10(P-value)} multiplied by \code{sign(fold)}.
+\item \code{'Pvalue'}: \code{-log10(P-value)} without directionality.
+\item \code{'log2fold'}: uses \code{log2(fold)} without P-value influence.
+\item \code{'foldP'}: uses \code{fold * -log10(Pvalue)} with some adjustments.
+\item \code{'magP'}: uses \code{abs(foldP)} to remove influence of sign.
+}
+\enumerate{
 \item Collate results
 \itemize{
 \item Convert to \code{enrichResult} or \code{gseaResult}.
@@ -214,7 +224,15 @@ Fisher's Exact Test.
 
 \subsection{Todo}{
 \itemize{
-\item Return genedata after processing so it can be reviewed.
+\item DEFER. Return genedata after processing so it can be reviewed.
+\itemize{
+\item This step can be accomplished with \code{process_genedata()}
+}
+\item Consider handling P-value and adjusted P-value independently:
+\itemize{
+\item Raw P-value is better for GSEA, since it is not stratified.
+\item Adjusted P-value is better for ORA, to apply strict cutoffs.
+}
 \item Consider preparing hit incidence matrices, or lists.
 \itemize{
 \item ORA would use genedata

@@ -8,51 +8,69 @@ add_pathway_direction(
   x,
   gene_hits,
   delim = "/",
-  dir_colname = "z-score",
+  dir_colname = "direction",
   verbose = FALSE,
   ...
 )
 }
 \arguments{
-\item{x}{\code{enrichResult} object as used with \code{clusterProfiler}}
+\item{x}{\code{enrichResult} or \code{gseaResult} used by \code{clusterProfiler}.}
 
 \item{gene_hits}{\code{numeric} vector, with values \code{c(-1, 1)} to
 indicate up or down, respectively, and whose \code{names(gene_hits)}
-should match the gene symbols (or values) in \code{x@result$geneID}.
-If no \code{names(gene_hits)} match values in the \code{geneID} column,
-the direction score will ultimately be populated with \code{NA} values.}
+should match the gene symbols (or values) in
+\code{x@result$geneID} for \code{enrichResult}, or
+\code{x@result$core_enrichment} for \code{gseaResult}.
+If no \code{names(gene_hits)} match the gene values,
+the direction score will be populated with \code{NA}.}
 
 \item{delim}{\code{character} string with delimiter used in the
-\code{enrichResult} object, default: \code{"/"}}
+\code{enrichResult} or \code{gseaResult} object, default: \code{'/'}}
 
 \item{dir_colname}{\code{character} string indicating the column name to
-create, default \code{"z-score"}.}
+create, default \code{'direction'}.}
 
 \item{verbose}{\code{logical} indicating whether to print verbose output.}
 
 \item{...}{additional arguments are ignored.}
 }
 \value{
-\code{enrichResult} object, with directional values populated
-into the result column name defined by \code{dir_colname}.
+\code{enrichResult} or \code{gseaResult} object to match input 'x',
+with directional values populated into a new column
+defined by \code{dir_colname}, default 'direction'.
 When no genes in a gene set are present in \code{gene_hits} the
-expected directional value is \code{NA}.
+value is \code{NA}.
+\itemize{
+\item An attribute \code{'genes_signed'} is added, as \code{numeric} vector
+of signs, named by \code{character} genes. This attribute is recognized
+by \code{multiEnrichMap()} and stored in \code{geneIMdirection}.
+}
 }
 \description{
 Add directionality to pathway enrichment
 }
 \details{
 This function uses pathway enrichment data provided as an
-\code{enrichResult} object. Data is added as a new column (default "z-score")
+\code{enrichResult} object. A new column \code{'direction'} is added
 with \code{numeric} values indicating the direction of change.
 
 It requires \code{gene_hits} with the direction of change for each gene,
 which is used to determine the up- and down-regulated genes
 in each gene set.
 
-The default equation uses the IPA z-score of activation, since the
-z-score has beneficial properties in downstream visualization functions.
-It is symmetric around zero, and implies reasonable thresholds.
+The \code{numeric} values in \code{gene_hits} are converted to \code{sign()}
+so it only captures positive and negative directionality, and
+does not retain scalar magnitude.
+
+The default equation uses the IPA "activation z-score", derived
+conceptually from the normal approximation of a binomial test
+with success probability 0.5. It also assumes all genes have
+equal weight.
+
+Values are symmetric around zero, emphasize larger gene counts,
+and imply reasonable thresholds similar to a z-score. For example,
+\verb{|z| > 2} might be a reasonable cutoff for statistical significance,
+and \verb{|z| > 1} might be a reasonable threshold for relevance.
 
 Note that when no genes involved in enrichment are present in the
 \code{gene_hits} data, the resulting directional value is expected
@@ -60,7 +78,7 @@ to be \code{NA}, which will be treated as "non-directional" in downstream
 visualization functions.
 \subsection{IPA z-score activation calculation}{
 
-The IPA Activation \code{"z-score"} uses the following formula:
+The IPA \code{'Activation z-score'} uses the following formula:
 
 \if{html}{\out{<div class="sourceCode R">}}\preformatted{z <- (N_genes_up - N_genes_down) / sqrt(N_genes_up + N_genes_down)
 }\if{html}{\out{</div>}}
@@ -68,16 +86,6 @@ The IPA Activation \code{"z-score"} uses the following formula:
 Citation for IPA formula: \href{https://doi.org/10.1093/bioinformatics/btt703}{Kramer 2014}
 https://doi.org/10.1093/bioinformatics/btt703,
 as referenced: \href{https://qiagen.my.salesforce-sites.com/KnowledgeBase/KnowledgeNavigatorPage?id=kA41i000000L5nQCAS&categoryName=BioX}{IPA FAQ - Statistical Calculations}
-}
-
-\subsection{Direction calculation (deprecated)}{
-
-The deprecated calculation for \code{"direction"} is shown below:
-
-\if{html}{\out{<div class="sourceCode R">}}\preformatted{direction_1 <- (N_genes_up - N_genes_down) / (N_genes);
-# then log2(1.2 + x) transformed
-direction <- log2(1.2 + abs(direction_1)) * sign(direction_1)
-}\if{html}{\out{</div>}}
 }
 }
 \seealso{

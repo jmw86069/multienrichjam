@@ -57,7 +57,8 @@ gr2er <- function(
 	}
 
    # Check for 'geneList' with rank scores
-   if ("geneList" %in% names(attributes(er))) {
+   if (!"genes_signed" %in% names(attributes(er)) &&
+      "geneList" %in% names(attributes(er))) {
       used_geneList <- attr(er, "geneList");
       kept_geneID <- intersect(
          names(used_geneList),

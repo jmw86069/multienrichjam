@@ -9,32 +9,35 @@
 #'    * column_split
 #'    * column_title
 #'    * cluster_columns
-#'    
+#' 
+#' @inheritParams mem_gene_path_heatmap
 #' @keywords internal
-handle_rowcol_splits <- function
-(Mem,
- auto_split=TRUE,
- row_split,
- row_title,
- max_row_split=12,
- cluster_rows,
- row_method,
- gene_im_weight=0.5,
- column_split,
- column_title,
- max_column_split=8,
- cluster_columns,
- column_method,
- enrich_im_weight=0.3,
- trim_rows=TRUE,
- trim_columns=TRUE,
- p_cutoff=NULL,
- p_floor=NULL,
- seed=123,
- verbose=FALSE,
- debug=FALSE,
- ...)
-{
+handle_rowcol_splits <- function(
+   Mem,
+   auto_split=TRUE,
+   row_split,
+   row_title,
+   max_row_split=12,
+   cluster_rows,
+   row_method,
+   row_linkage="ward",
+   gene_im_weight=0.5,
+   column_split,
+   column_title,
+   max_column_split=8,
+   cluster_columns,
+   column_method,
+   column_linkage="ward",
+   enrich_im_weight=0.3,
+   trim_rows=TRUE,
+   trim_columns=TRUE,
+   p_cutoff=NULL,
+   p_floor=NULL,
+   seed=123,
+   verbose=FALSE,
+   debug=FALSE,
+   ...
+) {
    #
    use_genes <- genes(Mem);
    use_sets <- sets(Mem);
@@ -84,6 +87,12 @@ handle_rowcol_splits <- function
       x_method, 
       x_cluster=NULL,
       x_link="ward",
+      x_link_fallback=c(
+         "average",
+         "complete",
+         "single",
+         "mcquitty"
+      ),
       seed=123,
       verbose=FALSE
    ) {
@@ -98,11 +107,28 @@ handle_rowcol_splits <- function
          # Todo: Consider converting dendrogram to hclust for cutree(),
          # otherwise inform user to produce data usable by cutree().
       } else {
-         cluster_x <- amap::hcluster(
-            use_matrix,
-            link=x_link,
-            method=x_method
-         );
+         try_links <- unique(c(
+            x_link,
+            x_link_fallback
+         ));
+         for (try_link in try_links) {
+            cluster_x <- tryCatch({
+               hc <- amap::hcluster(
+                  use_matrix,
+                  link=x_link,
+                  method=x_method
+               );
+               if (any(diff(hc$height) < 0)) {
+                  hc$height <- cummax(hc$height);
+               }
+               hc;
+            }, error=function(e){
+               NULL
+            })
+            if (inherits(cluster_x, "hclust")) {
+               break;
+            }
+         }
       }
       # 0.0.101.900 - use height instead of cutree k
       if (x_split > 1) {
@@ -356,6 +382,7 @@ handle_rowcol_splits <- function
             x_split=row_split,
             x_title=row_title,
             x_method=row_method,
+            x_link=row_linkage,
             x_cluster=cluster_rows,
             verbose=FALSE,
             seed=seed
@@ -364,7 +391,7 @@ handle_rowcol_splits <- function
          row_title <- row_peek$x_title;
          cluster_rows <- row_peek$cluster_x;
       } else {
-         cluster_row_slices <- FALSE;
+         # cluster_row_slices <- FALSE;
          use_cluster_rows <- cluster_rows;
          cluster_rows <- function(x, ...){
             if (length(seed) > 0) {
@@ -420,6 +447,7 @@ handle_rowcol_splits <- function
             x_split=column_split,
             x_title=column_title,
             x_method=column_method,
+            x_link=column_linkage,
             x_cluster=cluster_columns,
             verbose=FALSE,
             seed=seed
@@ -428,7 +456,7 @@ handle_rowcol_splits <- function
          column_title <- column_peek$x_title;
          cluster_columns <- column_peek$cluster_x;
       } else {
-         cluster_column_slices <- FALSE;
+         # cluster_column_slices <- FALSE;
          use_cluster_columns <- cluster_columns;
          cluster_columns <- function(x, ...){
             if (length(seed) > 0) {

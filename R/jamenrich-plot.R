@@ -384,10 +384,12 @@ mem_gene_path_heatmap <- function(
    column_method="binary",
    enrich_im_weight=0.3,
    gene_im_weight=0.5,
-   gene_annotations=c("im",
+   gene_annotations=c(
+      "im",
       "direction",
       "default"),
-   annotation_suffix=c(im="hit",
+   annotation_suffix=c(
+      im="hit",
       direction="dir"),
    simple_anno_size=grid::unit(5, "mm"),
    cluster_columns=NULL,
@@ -472,21 +474,22 @@ mem_gene_path_heatmap <- function(
    # gene_annotations: im, direction
    gene_annotations <- intersect(gene_annotations,
       c("im", "direction", "default"));
-   if ("direction" %in% gene_annotations) {
-      if ("default" %in% gene_annotations &&
-            all(jamba::rmNA(naValue=0, geneIMdirection(Mem)) >= 0)) {
-         gene_annotations <- setdiff(gene_annotations, "direction");
-         if (!"im" %in% gene_annotations) {
-            gene_annotations <- "im";
-         }
-         if (verbose) {
-            jamba::printDebug("mem_gene_path_heatmap(): ",
-               c("gene_annotations='direction'",
-                  " was removed by 'default' ",
-                  "and all non-zero geneIMdirection were positive",
-                  " is not available."),
-               sep="")
-         }
+   if (
+      "direction" %in% gene_annotations &&
+      "default" %in% gene_annotations &&
+      all(jamba::rmNA(naValue=0, geneIMdirection(Mem)) >= 0)
+   ) {
+      gene_annotations <- setdiff(gene_annotations, "direction");
+      if (!"im" %in% gene_annotations) {
+         gene_annotations <- "im";
+      }
+      if (verbose) {
+         jamba::printDebug("mem_gene_path_heatmap(): ",
+            c("gene_annotations='direction'",
+               " was removed by 'default' ",
+               "and all non-zero geneIMdirection were positive",
+               " is not available."),
+            sep="")
       }
    }
 
@@ -1296,16 +1299,17 @@ mem_multienrichplot <- function(
    }
    ## Optionally label edges
    label_edges <- head(intersect(label_edges, igraph::edge_attr_names(g)), 1);
-   if (length(label_edges) > 0) {
-      if (!"label" %in% label_edges) {
-         edge_text <- igraph::edge_attr(g, label_edges);
-         if (is.numeric(edge_text)) {
-            edge_text <- format(edge_text,
-               trim=TRUE,
-               digits=2);
-         }
-         igraph::E(g)$label <- edge_text;
+   if (
+      length(label_edges) > 0 &&
+      !"label" %in% label_edges
+   ) {
+      edge_text <- igraph::edge_attr(g, label_edges);
+      if (is.numeric(edge_text)) {
+         edge_text <- format(edge_text,
+            trim=TRUE,
+            digits=2);
       }
+      igraph::E(g)$label <- edge_text;
    }
    if (length(edge_cex) > 0) {
       igraph::E(g)$label.cex <- edge_cex;
@@ -1608,11 +1612,12 @@ grid_with_title <- function(
 ) {
    ## This function requires grid, need to verify function prefixing
    ##
-   if (!any(c("gTree", "Heatmap") %in% class(object))) {
-      if (!methods::hasMethod("draw", class(object))) {
-         stop(paste0("Input object must have class 'Heatmap' or 'gTree', ",
-            "or have method draw() detected by hasMethod('draw', class(object))"));
-      }
+   if (
+      !any(c("gTree", "Heatmap") %in% class(object)) &&
+      !methods::hasMethod("draw", class(object))
+   ) {
+      stop(paste0("Input object must have class 'Heatmap' or 'gTree', ",
+         "or have method draw() detected by hasMethod('draw', class(object))"));
    }
    title_nlines <- NULL;
    title_units <- NULL;

@@ -12,12 +12,14 @@ handle_rowcol_splits(
   max_row_split = 12,
   cluster_rows,
   row_method,
+  row_linkage = "ward",
   gene_im_weight = 0.5,
   column_split,
   column_title,
   max_column_split = 8,
   cluster_columns,
   column_method,
+  column_linkage = "ward",
   enrich_im_weight = 0.3,
   trim_rows = TRUE,
   trim_columns = TRUE,
@@ -28,6 +30,106 @@ handle_rowcol_splits(
   debug = FALSE,
   ...
 )
+}
+\arguments{
+\item{auto_split}{\code{logical} whether to determine clusters when column_split
+or row_split is NULL, default TRUE.}
+
+\item{row_title}{optional \code{character} string or vector
+to display to the left side of the heatmap row splits.
+The default uses \code{letters} to match the number of row clusters.
+When there is only one row cluster, it is not named unless
+\code{row_title} also has length 1.}
+
+\item{row_method, column_method}{\code{character} string with distance method,
+default is 'binary' which considers all non-zero values to be 1.
+It is used for row and column hierarchical clustering
+by \code{amap::hcluster()}. It offers more methods than \code{hclust()}
+hence its use here.}
+
+\item{gene_im_weight}{\code{numeric} value between 0 and 1 (default 0.5),
+the relative weight of the \code{mem$geneIM} gene incidence matrix,
+and overall gene-pathway incidence matrix when clustering genes.
+\itemize{
+\item When \code{gene_im_weight=0} then only the gene-pathway incidence
+matrix is used for gene clustering.
+\item When \code{gene_im_weight=1} then only the gene incidence matrix
+(\code{mem$geneIM}) is used for gene clustering.
+\item The default \verb{_im_weight=0.5} balances the gene incidence matrix
+with the gene-pathway incidence matrix, giving each matrix equal weight
+(since values are typically all \verb{(0, 1)}.
+}}
+
+\item{column_split, row_split}{row and column split, default NULL,
+detects an appropriate number of clusters.
+Passed to \code{ComplexHeatmap::Heatmap()}.
+\itemize{
+\item To turn off split use \code{1}.
+\item To specify a fixed number of clusters, use an \code{integer} value.
+The value may be changed if the underlying data does not support
+that number of clusters.
+\item To specify fixed clusters by name, use an atomic vector
+named by the rownames \code{genes(Mem)} or colnames \code{sets(Mem)} with
+values which will become the cluster names. When supplying a
+\code{factor} the factor level order will be maintained.
+\item Alternatively, supply a \code{data.frame} whose rownames match
+the \code{genes(Mem)} rows or \code{sets(Mem)} columns, respectively.
+In this case, column values are combined using
+\code{jamba::pasteByRowOrdered()} which also maintains factor level
+order.
+\item When supplying either an atomic vector or \code{data.frame}
+the actual names will be used to subset the resulting \code{Mem} data
+if there are fewer names provided than exist in \code{Mem}.
+Note that the \code{Mem} data are not subset again by other filter
+criteria, for example \code{min_set_ct}, \code{min_gene_ct}, etc.
+\item The \code{column_title} argument is used when
+}}
+
+\item{column_title}{optional \code{character} string or vector
+to display above the column splits. Default uses \code{LETTERS}
+with length to match the number of clusters.
+When there is only one column cluster, it is not named unless
+\code{column_title} also has length 1.}
+
+\item{cluster_columns, cluster_rows}{default NULL, with optional
+\code{function} to cluster columns and rows, respectively. The function
+should produce \code{hclust} or \code{dendrogram} output.}
+
+\item{enrich_im_weight}{\code{numeric} value between 0 and 1 (default 0.3),
+the relative weight of enrichment \verb{-log10 P-value} and overall
+gene-pathway incidence matrix when clustering pathways.
+\itemize{
+\item When \code{enrich_im_weight=0} then only the gene-pathway incidence
+matrix is used for pathway clustering.
+\item When \code{enrich_im_weight=1} then only the pathway significance
+(\verb{-log10 P-value}) is used for pathway clustering.
+\item The default \code{enrich_im_weight=0.3} balances the combination
+of the enrichment P-value matrix, with the gene-pathway incidence
+matrix.
+}}
+
+\item{p_cutoff}{\code{numeric} value of the enrichment P-value cutoff,
+above which P-values are not colored, and are therefore white.
+The enrichment P-values are displayed as an annotated heatmap
+at the top of the main heatmap. Any cell that has a color meets
+at least the minimum P-value threshold. The default
+is taken from input \code{mem} for
+consistency with the input multienrichment analysis.}
+
+\item{p_floor}{\code{numeric} lowest P-value used in the color gradient,
+default \code{1e-10} will show the -log10 P-value gradient only
+up to \code{10}, which is usually a reasonable and consistent default.}
+
+\item{seed}{\code{numeric} value passed to \code{set.seed()} to define a
+reproducible random seed during row and column clustering.}
+
+\item{verbose}{\code{logical} indicating whether to print verbose output.}
+
+\item{...}{additional arguments are passed to \code{ComplexHeatmap::Heatmap()}
+for customization. However, if \code{...} causes an error, the same
+\code{ComplexHeatmap::Heatmap()} function is called without \code{...},
+which is intended to allow overloading \code{...} for different
+functions.}
 }
 \value{
 \code{list} with
